@@ -2,7 +2,8 @@
 neural_network.py
 CSCI 447 - Machine Learning, Project 4
 
-Implements a configurable Feedforward Neural Network (FFNN) with:
+Implements a configurable Feedforward Neural Network (FFNN) supporting both
+sigmoid and tanh hidden activations (matching Project 3 best_hyperparams.json):
   - Weight vectorization (get_weights / set_weights) for population-based optimizers
   - Backpropagation training with momentum and mini-batch gradient descent
   - Cross-entropy loss (classification) and Mean Squared Error (regression)
@@ -13,22 +14,32 @@ from data_loader import one_hot_encode
 
 
 class FeedforwardNN:
-    def __init__(self, layer_sizes: list, task: str = "classification", seed: int = 42):
+    def __init__(
+        self,
+        layer_sizes: list,
+        task: str = "classification",
+        activation: str = "sigmoid",
+        seed: int = 42,
+    ):
         """
         Args:
             layer_sizes: List of integers, e.g. [n_in, h1, h2, n_out]
             task: 'classification' or 'regression'
+            activation: Hidden-layer activation ('sigmoid' or 'tanh')
             seed: Random seed for weight initialization
         """
+        if activation not in ("sigmoid", "tanh"):
+            raise ValueError(f"Unsupported activation: {activation}")
         self.layer_sizes = layer_sizes
         self.task = task
+        self.activation = activation
         self.rng = np.random.default_rng(seed)
         self.weights = []
         self.biases = []
         self._init_parameters()
 
     def _init_parameters(self):
-        """Xavier/Glorot initialization for hidden and output layers."""
+        """Xavier/Glorot uniform initialization for hidden and output layers."""
         self.weights = []
         self.biases = []
         for i in range(len(self.layer_sizes) - 1):
@@ -73,10 +84,24 @@ class FeedforwardNN:
         return 1.0 / (1.0 + np.exp(-z))
 
     @staticmethod
+    def _tanh(z):
+        return np.tanh(z)
+
+    @staticmethod
     def _softmax(z):
         z_shift = z - np.max(z, axis=1, keepdims=True)
         exp_z = np.exp(z_shift)
         return exp_z / np.sum(exp_z, axis=1, keepdims=True)
+
+    def _activate_hidden(self, z):
+        if self.activation == "tanh":
+            return self._tanh(z)
+        return self._sigmoid(z)
+
+    def _hidden_derivative(self, a):
+        if self.activation == "tanh":
+            return 1.0 - a ** 2
+        return a * (1.0 - a)
 
     def forward(self, X: np.ndarray):
         """Perform forward pass, returning activations and pre-activations."""
@@ -89,7 +114,7 @@ class FeedforwardNN:
             Z = A @ self.weights[i] + self.biases[i]
             zs.append(Z)
             if i < num_layers - 1:
-                A = self._sigmoid(Z)
+                A = self._activate_hidden(Z)
             else:
                 if self.task == "classification":
                     A = self._softmax(Z)
@@ -178,8 +203,7 @@ class FeedforwardNN:
                     grad_b[i] = np.sum(delta, axis=0, keepdims=True)
 
                     if i > 0:
-                        sig = activations[i]
-                        delta = (delta @ self.weights[i].T) * (sig * (1.0 - sig))
+                        delta = (delta @ self.weights[i].T) * self._hidden_derivative(activations[i])
 
                 # Update weights with momentum
                 for i in range(len(self.weights)):
